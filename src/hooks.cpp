@@ -48,6 +48,7 @@ using StaticLoadClassFn = void* (*)(void* baseClass, void* outer, const void* cl
 using ClassGetterFn = void* (*)();
 using WorldTickFn = void (*)(void* world, int32_t tickType, float deltaSeconds);
 using SetClientTravelFn = void (*)(void* engine, void* world, const wchar_t* url, int32_t travelType);
+using ListenFn = bool (*)(void* world, void* url);
 
 StaticLoadClassFn g_originalStaticLoadClass = nullptr;
 void* g_staticLoadClassTarget = nullptr;
@@ -64,6 +65,9 @@ std::atomic<bool> g_loggedRequestedDriverClass{false};
 // --- client join -------------------------------------------------------
 WorldTickFn g_originalWorldTick = nullptr;
 void* g_worldTickTarget = nullptr;
+ListenFn g_originalListen = nullptr;
+void* g_listenTarget = nullptr;
+std::atomic<bool> g_loggedListen{false};
 std::atomic<bool> g_connectIssued{false};
 std::chrono::steady_clock::time_point g_hooksInstalledAt{};
 
@@ -497,6 +501,20 @@ void detourVoiceChatTick(void* self, float deltaSeconds) {
     }
 }
 
+bool detourListen(void* world, void* url) {
+    const bool ok = g_originalListen != nullptr && g_originalListen(world, url);
+    if (ok) {
+        Tunnel* tunnel = g_tunnel.load(std::memory_order_relaxed);
+        if (tunnel != nullptr) {
+            tunnel->setHostReady(true);
+        }
+        if (!g_loggedListen.exchange(true)) {
+            SN2_LOG_INFO("host: world is listening (room open)");
+        }
+    }
+    return ok;
+}
+
 void detourWorldTick(void* world, int32_t tickType, float deltaSeconds) {
     if (g_originalWorldTick != nullptr) {
         g_originalWorldTick(world, tickType, deltaSeconds);
@@ -610,10 +628,13 @@ bool hooksInstall(const Sn2Api* api, Tunnel* tunnel) {
         0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x20, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41};
     static constexpr unsigned char kVoiceTickPrologue[13] = {
         0x48, 0x89, 0x5C, 0x24, 0x20, 0x55, 0x56, 0x57, 0x48, 0x8B, 0xEC, 0x48, 0x83};
+    static constexpr unsigned char kListenPrologue[13] = {
+        0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x8B, 0xEC, 0x48, 0x83, 0xEC};
 
     void* staticLoadClass = api->resolve_symbol("StaticLoadClass");
     void* voiceTick = api->resolve_symbol("UUWEVoiceChatWorldSubsystem::Tick");
     void* worldTick = api->resolve_symbol("UWorld::Tick");
+    void* listen = api->resolve_symbol("UWorld::Listen");
     g_unetDriverClassGetter = reinterpret_cast<ClassGetterFn>(api->resolve_symbol("UNetDriver::StaticClass"));
     g_ipNetDriverClassGetter = reinterpret_cast<ClassGetterFn>(api->resolve_symbol("UIpNetDriver::StaticClass"));
     g_setClientTravel = reinterpret_cast<SetClientTravelFn>(api->resolve_symbol("UEngine::SetClientTravel"));
@@ -634,6 +655,11 @@ bool hooksInstall(const Sn2Api* api, Tunnel* tunnel) {
         if (worldTick == nullptr ||
             !prologueMatches(worldTick, kWorldTickPrologue, sizeof(kWorldTickPrologue))) {
             SN2_LOG_ERROR("unsupported game build: UWorld::Tick prologue mismatch");
+            return false;
+        }
+        if (listen == nullptr ||
+            !prologueMatches(listen, kListenPrologue, sizeof(kListenPrologue))) {
+            SN2_LOG_ERROR("unsupported game build: UWorld::Listen prologue mismatch");
             return false;
         }
         if (g_unetDriverClassGetter == nullptr || g_ipNetDriverClassGetter == nullptr ||
@@ -692,6 +718,13 @@ bool hooksInstall(const Sn2Api* api, Tunnel* tunnel) {
                              reinterpret_cast<void**>(&g_originalVoiceChatTick)) &&
                  ok;
         }
+        if (ok) {
+            g_listenTarget = listen;
+            ok = installHook("UWorld::Listen", g_listenTarget,
+                             reinterpret_cast<void*>(&detourListen),
+                             reinterpret_cast<void**>(&g_originalListen)) &&
+                 ok;
+        }
         if (ok && !tunnel->isHost()) {
             g_worldTickTarget = worldTick;
             ok = installHook("UWorld::Tick", g_worldTickTarget,
@@ -730,6 +763,7 @@ void hooksDetach() {
     removeHook(g_staticLoadClassTarget, reinterpret_cast<void**>(&g_originalStaticLoadClass));
     removeHook(g_voiceChatTickTarget, reinterpret_cast<void**>(&g_originalVoiceChatTick));
     removeHook(g_worldTickTarget, reinterpret_cast<void**>(&g_originalWorldTick));
+    removeHook(g_listenTarget, reinterpret_cast<void**>(&g_originalListen));
     if (g_apiEos.sendPacket != nullptr) {
         removeHook(reinterpret_cast<void*>(g_apiEos.sendPacket),
                    reinterpret_cast<void**>(&g_originalSendPacket));
@@ -745,6 +779,7 @@ void hooksDetach() {
     g_staticLoadClassTarget = nullptr;
     g_voiceChatTickTarget = nullptr;
     g_worldTickTarget = nullptr;
+    g_listenTarget = nullptr;
     SN2_LOG_INFO("hooks detached");
 }
 

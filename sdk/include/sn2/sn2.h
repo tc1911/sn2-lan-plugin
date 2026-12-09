@@ -18,6 +18,7 @@ typedef enum Sn2LogLevel {
 
 typedef void (*Sn2CommandFn)(int argc, const char* const* argv, void* user);
 typedef void (*Sn2DrawFn)(void* draw_list, void* io, void* user);
+typedef void (*Sn2WorldTickFn)(void* world, int tick_type, float delta_seconds, void* user);
 
 typedef struct Sn2Api {
     uint32_t struct_size;
@@ -32,6 +33,8 @@ typedef struct Sn2Api {
     int (*register_draw)(Sn2DrawFn fn, void* user);
     /* Returns the address of a known symbol, or NULL if unknown/unavailable. */
     void* (*resolve_symbol)(const char* name);
+    /* Loader-owned UWorld::Tick dispatcher; several plugins may register. */
+    int (*register_world_tick)(Sn2WorldTickFn fn, void* user);
 } Sn2Api;
 
 typedef int (*Sn2PluginEntryFn)(const Sn2Api* api);

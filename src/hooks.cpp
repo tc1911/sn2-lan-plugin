@@ -46,7 +46,6 @@ using VoiceChatTickFn = void (*)(void* self, float deltaSeconds);
 using StaticLoadClassFn = void* (*)(void* baseClass, void* outer, const void* className,
                                     const void* filename, uint32_t loadFlags, void* sandbox);
 using ClassGetterFn = void* (*)();
-using WorldTickFn = void (*)(void* world, int32_t tickType, float deltaSeconds);
 using SetClientTravelFn = void (*)(void* engine, void* world, const wchar_t* url, int32_t travelType);
 using ListenFn = bool (*)(void* world, void* url);
 using GetNetModeFn = int (*)(void* world);
@@ -64,8 +63,6 @@ std::atomic<void*> g_unetDriverClass{nullptr};
 std::atomic<bool> g_loggedRequestedDriverClass{false};
 
 // --- client join -------------------------------------------------------
-WorldTickFn g_originalWorldTick = nullptr;
-void* g_worldTickTarget = nullptr;
 ListenFn g_originalListen = nullptr;
 void* g_listenTarget = nullptr;
 std::atomic<bool> g_loggedListen{false};
@@ -518,10 +515,8 @@ bool detourListen(void* world, void* url) {
     return ok;
 }
 
-void detourWorldTick(void* world, int32_t tickType, float deltaSeconds) {
-    if (g_originalWorldTick != nullptr) {
-        g_originalWorldTick(world, tickType, deltaSeconds);
-    }
+void worldTickCallback(void* world, int32_t tickType, float deltaSeconds,
+                       void* /*user*/) {
     static std::atomic<bool> loggedTick{false};
     if (!loggedTick.exchange(true)) {
         SN2_LOG_INFO("world tick observed (world=%p)", world);
@@ -656,8 +651,6 @@ bool hooksInstall(const Sn2Api* api, Tunnel* tunnel) {
 
     static constexpr unsigned char kStaticLoadClassPrologue[10] = {
         0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10};
-    static constexpr unsigned char kWorldTickPrologue[13] = {
-        0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x20, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41};
     static constexpr unsigned char kVoiceTickPrologue[13] = {
         0x48, 0x89, 0x5C, 0x24, 0x20, 0x55, 0x56, 0x57, 0x48, 0x8B, 0xEC, 0x48, 0x83};
     static constexpr unsigned char kListenPrologue[13] = {
@@ -685,9 +678,8 @@ bool hooksInstall(const Sn2Api* api, Tunnel* tunnel) {
             SN2_LOG_ERROR("unsupported game build: voice chat tick prologue mismatch");
             return false;
         }
-        if (worldTick == nullptr ||
-            !prologueMatches(worldTick, kWorldTickPrologue, sizeof(kWorldTickPrologue))) {
-            SN2_LOG_ERROR("unsupported game build: UWorld::Tick prologue mismatch");
+        if (worldTick == nullptr) {
+            SN2_LOG_ERROR("UWorld::Tick is missing from the loader symbol table");
             return false;
         }
         if (listen == nullptr ||
@@ -759,11 +751,11 @@ bool hooksInstall(const Sn2Api* api, Tunnel* tunnel) {
                  ok;
         }
         if (ok && !tunnel->isHost()) {
-            g_worldTickTarget = worldTick;
-            ok = installHook("UWorld::Tick", g_worldTickTarget,
-                             reinterpret_cast<void*>(&detourWorldTick),
-                             reinterpret_cast<void**>(&g_originalWorldTick)) &&
-                 ok;
+            if (api->register_world_tick == nullptr ||
+                api->register_world_tick(&worldTickCallback, nullptr) != 0) {
+                SN2_LOG_ERROR("cannot register the world tick callback");
+                ok = false;
+            }
         }
     }
 
@@ -795,7 +787,6 @@ void hooksDetach() {
     };
     removeHook(g_staticLoadClassTarget, reinterpret_cast<void**>(&g_originalStaticLoadClass));
     removeHook(g_voiceChatTickTarget, reinterpret_cast<void**>(&g_originalVoiceChatTick));
-    removeHook(g_worldTickTarget, reinterpret_cast<void**>(&g_originalWorldTick));
     removeHook(g_listenTarget, reinterpret_cast<void**>(&g_originalListen));
     if (g_apiEos.sendPacket != nullptr) {
         removeHook(reinterpret_cast<void*>(g_apiEos.sendPacket),
@@ -811,7 +802,6 @@ void hooksDetach() {
     }
     g_staticLoadClassTarget = nullptr;
     g_voiceChatTickTarget = nullptr;
-    g_worldTickTarget = nullptr;
     g_listenTarget = nullptr;
     SN2_LOG_INFO("hooks detached");
 }

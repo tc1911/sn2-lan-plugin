@@ -1,7 +1,7 @@
 {
   "id": "sn2-lan",
   "name": "SN2LAN",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "abi": 1,
   "compiler": "mingw-w64",
   "crt": "ucrt",

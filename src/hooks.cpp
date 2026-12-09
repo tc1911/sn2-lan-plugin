@@ -539,8 +539,21 @@ void detourWorldTick(void* world, int32_t tickType, float deltaSeconds) {
         if (mode != g_lastNetMode.exchange(mode)) {
             SN2_LOG_INFO("world net mode = %d", mode);
         }
+        static std::chrono::steady_clock::time_point notListeningSince{};
         if (mode == 1 || mode == 2) {  // dedicated / listen server
+            notListeningSince = {};
             tunnel->setHostReady(true);
+        } else if (mode == 0) {
+            // Level transitions briefly drop to standalone; only close the
+            // room after it stays that way.
+            const auto now = std::chrono::steady_clock::now();
+            if (notListeningSince.time_since_epoch().count() == 0) {
+                notListeningSince = now;
+            } else if (now - notListeningSince > std::chrono::seconds(5) &&
+                       tunnel->hostReady()) {
+                tunnel->setHostReady(false);
+                SN2_LOG_INFO("host: world stopped listening (room closed)");
+            }
         }
     }
 

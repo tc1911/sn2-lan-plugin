@@ -249,9 +249,9 @@ void Tunnel::sendHelloTo(const sockaddr_in& to, const std::string& senderPuid, u
 }
 
 void Tunnel::setHostReady(bool ready) {
-    if (!isHost_) {
-        return;
-    }
+    // "Whoever clicks Create multiplayer is the host": readiness is decided by
+    // the game, not by a config flag. Clients also consume the host-ready flag
+    // in tunnel mode, so this must not be gated on isHost_.
     const bool wasReady = hostReady_.exchange(ready);
     if (!ready || wasReady) {
         return;

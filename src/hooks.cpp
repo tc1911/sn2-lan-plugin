@@ -49,6 +49,7 @@ using ClassGetterFn = void* (*)();
 using WorldTickFn = void (*)(void* world, int32_t tickType, float deltaSeconds);
 using SetClientTravelFn = void (*)(void* engine, void* world, const wchar_t* url, int32_t travelType);
 using ListenFn = bool (*)(void* world, void* url);
+using GetNetModeFn = int (*)(void* world);
 
 StaticLoadClassFn g_originalStaticLoadClass = nullptr;
 void* g_staticLoadClassTarget = nullptr;
@@ -68,6 +69,8 @@ void* g_worldTickTarget = nullptr;
 ListenFn g_originalListen = nullptr;
 void* g_listenTarget = nullptr;
 std::atomic<bool> g_loggedListen{false};
+GetNetModeFn g_getNetMode = nullptr;
+std::atomic<int> g_lastNetMode{-1};
 std::atomic<bool> g_connectIssued{false};
 std::chrono::steady_clock::time_point g_hooksInstalledAt{};
 
@@ -525,7 +528,23 @@ void detourWorldTick(void* world, int32_t tickType, float deltaSeconds) {
     }
 
     Tunnel* tunnel = g_tunnel.load(std::memory_order_relaxed);
-    if (tunnel == nullptr || tunnel->isHost() || world == nullptr) {
+    if (tunnel == nullptr || world == nullptr) {
+        return;
+    }
+
+    // A hosted world reports listen/dedicated mode. This catches hosting even
+    // when the engine never goes through StaticLoadClass or UWorld::Listen.
+    if (g_getNetMode != nullptr) {
+        const int mode = g_getNetMode(world);
+        if (mode != g_lastNetMode.exchange(mode)) {
+            SN2_LOG_INFO("world net mode = %d", mode);
+        }
+        if (mode == 1 || mode == 2) {  // dedicated / listen server
+            tunnel->setHostReady(true);
+        }
+    }
+
+    if (tunnel->isHost()) {
         return;
     }
 
@@ -635,6 +654,7 @@ bool hooksInstall(const Sn2Api* api, Tunnel* tunnel) {
     void* voiceTick = api->resolve_symbol("UUWEVoiceChatWorldSubsystem::Tick");
     void* worldTick = api->resolve_symbol("UWorld::Tick");
     void* listen = api->resolve_symbol("UWorld::Listen");
+    g_getNetMode = reinterpret_cast<GetNetModeFn>(api->resolve_symbol("UWorld::InternalGetNetMode"));
     g_unetDriverClassGetter = reinterpret_cast<ClassGetterFn>(api->resolve_symbol("UNetDriver::StaticClass"));
     g_ipNetDriverClassGetter = reinterpret_cast<ClassGetterFn>(api->resolve_symbol("UIpNetDriver::StaticClass"));
     g_setClientTravel = reinterpret_cast<SetClientTravelFn>(api->resolve_symbol("UEngine::SetClientTravel"));

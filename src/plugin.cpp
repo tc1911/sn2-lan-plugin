@@ -204,7 +204,7 @@ void commandPort(int argc, const char* const* argv, void*) {
 }
 
 void commandVersion(int, const char* const*, void*) {
-    print(format("SN2LAN 0.2.0 (%s mode, plugin)", g_config.forceIpDriver ? "ip" : "eos"));
+    print(format("SN2LAN 0.2.1 (%s mode, plugin)", g_config.forceIpDriver ? "ip" : "eos"));
 }
 
 int registerCommand(const char* name, const char* help, Sn2CommandFn fn) {
@@ -279,7 +279,7 @@ bool startPlugin() {
     registerCommand("port", "change the handshake port (default 7777)", &commandPort);
     registerCommand("sn2lan", "show the SN2LAN plugin version", &commandVersion);
 
-    print(format("SN2LAN 0.2.0 (%s mode) ready: type join <ip[:port]>",
+    print(format("SN2LAN 0.2.1 (%s mode) ready: type join <ip[:port]>",
                  g_config.forceIpDriver ? "ip" : "eos"));
     print("host: click Create multiplayer in the game.");
     SN2_LOG_INFO("SN2LAN started (mode=%s, handshake tcp %u)",

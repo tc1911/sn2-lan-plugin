@@ -84,11 +84,11 @@ debug = false            ; 详细日志
 
 ## 构建
 
-需要 MinGW-w64（UCRT）+ CMake ≥ 3.20 + SN2Loader 的工具链文件：
+需要 MinGW-w64（UCRT）+ CMake ≥ 3.20：
 
 ```sh
 cmake -S . -B build -G Ninja \
-  -DCMAKE_TOOLCHAIN_FILE=/path/to/Subnautica2_Loader/cmake/mingw-ucrt.cmake
+  -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-ucrt.cmake
 cmake --build build
 ctest --test-dir build --output-on-failure     # 协议单测
 ```

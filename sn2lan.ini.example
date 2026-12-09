@@ -1,0 +1,9 @@
+enabled = true
+force_ip_driver = 1
+control_port = 7777
+is_host = 0
+bind_port = 28015
+host_port = 28015
+auto_connect_delay = 20
+mtu = 1400
+debug = false

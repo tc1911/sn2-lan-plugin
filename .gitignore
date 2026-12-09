@@ -1,0 +1,10 @@
+/build*/
+/dist/
+*.o
+*.obj
+*.a
+*.lib
+*.dll
+*.exe
+__pycache__/
+*.pyc
